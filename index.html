@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Peer-to-peer chat using WebRTC. No server required for messaging.">
+    <title>P2P Chat — WebRTC Direct</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@14..144,400;14..144,500;14..144,700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --radius-full: 9999px;
+            --bg-primary: #FFFFFF;
+            --bg-secondary: #F0F4F9;
+            --text-header: #1F1F1F;
+            --text-body: #444746;
+            --accent: #0B57D0;
+        }
+
+        * {
+            font-family: 'Google Sans Flex', 'Segoe UI', system-ui, sans-serif;
+        }
+
+        *:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        html, body {
+            height: 100%;
+            overflow: hidden;
+            background: var(--bg-primary);
+            color: var(--text-body);
+        }
+
+        #app {
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .rounded-full-custom { border-radius: var(--radius-full); }
+
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #D1D5DB; border-radius: var(--radius-full); }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #9CA3AF; }
+
+        @keyframes fade-in-up {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in-up { animation: fade-in-up 0.25s ease-out forwards; }
+
+        @keyframes pulse-soft {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.35; }
+        }
+        .animate-pulse-soft { animation: pulse-soft 2s ease-in-out infinite; }
+
+        .msg-sent { border-bottom-right-radius: 6px; }
+        .msg-received { border-bottom-left-radius: 6px; }
+
+        .drop-zone.drag-over {
+            outline: 2px dashed var(--accent);
+            outline-offset: -4px;
+            background: rgba(11, 87, 208, 0.04);
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(120%);
+            opacity: 0;
+            transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 100;
+        }
+        .toast.show {
+            transform: translateX(-50%) translateY(0);
+            opacity: 1;
+        }
+
+        .recording-pulse {
+            animation: recording-pulse 1.5s ease-in-out infinite;
+        }
+        @keyframes recording-pulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            50% { box-shadow: 0 0 0 12px rgba(239, 68, 68, 0); }
+        }
+
+        .sr-only {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+            overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
+        }
+
+        .group:hover .msg-actions,
+        .group:focus-within .msg-actions {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .progress-bar {
+            transition: width 0.2s linear;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- Header -->
+        <header class="flex-none bg-white/90 backdrop-blur-md border-b border-[#F0F4F9] z-50" role="banner">
+            <div class="flex items-center justify-between px-4 lg:px-6 h-16">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 bg-[#0B57D0] rounded-full-custom flex items-center justify-center" aria-hidden="true">
+                        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                    </div>
+                    <div>
+                        <h1 class="text-[#1F1F1F] text-lg font-bold leading-tight">P2P Chat</h1>
+                        <p class="text-[#444746] text-xs leading-tight">WebRTC Direct Connection</p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <!-- Search toggle (chat only) -->
+                    <button id="btnSearch" class="hidden w-9 h-9 items-center justify-center rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Search messages" title="Search">
+                        <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    </button>
+
+                    <!-- Stats toggle (chat only) -->
+                    <button id="btnStats" class="hidden w-9 h-9 items-center justify-center rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Connection stats" title="Stats">
+                        <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                    </button>
+
+                    <div id="connectionStatus" class="flex items-center gap-2 px-4 py-1.5 bg-[#F0F4F9] rounded-full-custom" role="status" aria-live="polite">
+                        <span class="w-2 h-2 rounded-full bg-[#444746] animate-pulse-soft" id="statusDot" aria-hidden="true"></span>
+                        <span class="text-[#444746] text-sm font-medium" id="statusText">Disconnected</span>
+                    </div>
+
+                    <button id="btnSettings" class="w-9 h-9 flex items-center justify-center rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Open settings" title="Settings">
+                        <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Search Bar -->
+            <div id="searchBar" class="hidden border-t border-[#F0F4F9] px-4 py-2">
+                <div class="max-w-3xl mx-auto flex items-center gap-3">
+                    <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    <input id="searchInput" type="text" placeholder="Search messages..." class="flex-1 bg-transparent text-sm text-[#1F1F1F] placeholder-[#444746]/50 focus:outline-none" aria-label="Search messages">
+                    <span id="searchCount" class="text-xs text-[#444746] font-medium"></span>
+                    <button id="btnCloseSearch" class="p-1 rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Close search">
+                        <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main -->
+        <main class="flex-1 flex overflow-hidden relative" role="main">
+            <!-- Setup Wizard -->
+            <section id="setupPanel" class="w-full h-full overflow-y-auto custom-scrollbar p-6 flex flex-col items-center justify-center">
+                <div class="w-full max-w-2xl space-y-8">
+                    <div class="text-center space-y-2">
+                        <h2 class="text-3xl font-bold text-[#1F1F1F]">Connect Directly</h2>
+                        <p class="text-[#444746]">No servers. No logs. True peer-to-peer messaging.</p>
+                    </div>
+
+                    <!-- Mode Tabs -->
+                    <div class="flex gap-2 p-1.5 bg-[#F0F4F9] rounded-full-custom w-fit mx-auto" role="tablist" aria-label="Connection mode">
+                        <button id="tabHost" role="tab" aria-selected="true" aria-controls="hostFlow" class="px-8 py-3 rounded-full-custom text-sm font-medium transition-all bg-[#0B57D0] text-white shadow-sm">Start Chat</button>
+                        <button id="tabJoin" role="tab" aria-selected="false" aria-controls="joinFlow" class="px-8 py-3 rounded-full-custom text-sm font-medium transition-all text-[#444746] hover:text-[#1F1F1F]">Join Chat</button>
+                    </div>
+
+                    <!-- Host Flow -->
+                    <div id="hostFlow" class="space-y-6" role="tabpanel">
+                        <article class="bg-[#F0F4F9] rounded-3xl p-6 space-y-4">
+                            <div class="flex items-center gap-3 mb-2">
+                                <span class="w-8 h-8 bg-[#0B57D0] text-white rounded-full-custom flex items-center justify-center text-sm font-bold" aria-hidden="true">1</span>
+                                <h3 class="text-[#1F1F1F] font-bold text-lg">Generate your offer</h3>
+                            </div>
+                            <p class="text-[#444746] text-sm ml-11">Create a connection invitation. Copy it and send to your peer via any channel.</p>
+                            <div class="ml-11">
+                                <button id="btnCreateOffer" class="w-full py-4 bg-[#0B57D0] text-white font-medium rounded-full-custom hover:bg-[#094bb5] active:scale-[0.98] transition-all shadow-sm">Generate Connection Offer</button>
+                            </div>
+                            <div id="offerArea" class="hidden ml-11 space-y-3">
+                                <label for="offerSdp" class="block text-[#444746] text-sm font-medium">Your offer code:</label>
+                                <div class="relative">
+                                    <textarea id="offerSdp" readonly rows="4" class="w-full p-4 pr-12 bg-white border-2 border-[#F0F4F9] rounded-2xl text-[#1F1F1F] text-xs font-mono resize-none focus:outline-none focus:border-[#0B57D0] transition-colors custom-scrollbar" aria-describedby="offerHelp"></textarea>
+                                    <button id="btnCopyOffer" class="absolute top-3 right-3 p-2 rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Copy offer" title="Copy">
+                                        <svg class="w-4 h-4 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                                    </button>
+                                </div>
+                                <p id="offerHelp" class="text-[#444746] text-xs">Send this code to the person you want to chat with.</p>
+                            </div>
+                        </article>
+
+                        <article class="bg-[#F0F4F9] rounded-3xl p-6 space-y-4">
+                            <div class="flex items-center gap-3 mb-2">
+                                <span class="w-8 h-8 bg-[#0B57D0] text-white rounded-full-custom flex items-center justify-center text-sm font-bold" aria-hidden="true">2</span>
+                                <h3 class="text-[#1F1F1F] font-bold text-lg">Paste their answer</h3>
+                            </div>
+                            <div class="ml-11 space-y-3">
+                                <label for="answerSdp" class="block text-[#444746] text-sm font-medium">Peer's answer code:</label>
+                                <textarea id="answerSdp" rows="4" class="w-full p-4 bg-white border-2 border-[#F0F4F9] rounded-2xl text-[#1F1F1F] text-xs font-mono resize-none focus:outline-none focus:border-[#0B57D0] transition-colors custom-scrollbar" placeholder="Paste the answer you received..."></textarea>
+                                <button id="btnConnectHost" class="w-full py-4 bg-[#0B57D0] text-white font-medium rounded-full-custom hover:bg-[#094bb5] active:scale-[0.98] transition-all shadow-sm disabled:opacity-40 disabled:cursor-not-allowed">Establish Connection</button>
+                            </div>
+                        </article>
+                    </div>
+
+                    <!-- Join Flow -->
+                    <div id="joinFlow" class="hidden space-y-6" role="tabpanel">
+                        <article class="bg-[#F0F4F9] rounded-3xl p-6 space-y-4">
+                            <div class="flex items-center gap-3 mb-2">
+                                <span class="w-8 h-8 bg-[#0B57D0] text-white rounded-full-custom flex items-center justify-center text-sm font-bold" aria-hidden="true">1</span>
+                                <h3 class="text-[#1F1F1F] font-bold text-lg">Paste the offer</h3>
+                            </div>
+                            <div class="ml-11 space-y-3">
+                                <label for="joinOfferSdp" class="block text-[#444746] text-sm font-medium">Host's offer code:</label>
+                                <textarea id="joinOfferSdp" rows="4" class="w-full p-4 bg-white border-2 border-[#F0F4F9] rounded-2xl text-[#1F1F1F] text-xs font-mono resize-none focus:outline-none focus:border-[#0B57D0] transition-colors custom-scrollbar" placeholder="Paste the offer code here..."></textarea>
+                                <button id="btnCreateAnswer" class="w-full py-4 bg-[#0B57D0] text-white font-medium rounded-full-custom hover:bg-[#094bb5] active:scale-[0.98] transition-all shadow-sm">Generate Answer</button>
+                            </div>
+                        </article>
+
+                        <article id="answerArea" class="hidden bg-[#F0F4F9] rounded-3xl p-6 space-y-4">
+                            <div class="flex items-center gap-3 mb-2">
+                                <span class="w-8 h-8 bg-[#0B57D0] text-white rounded-full-custom flex items-center justify-center text-sm font-bold" aria-hidden="true">2</span>
+                                <h3 class="text-[#1F1F1F] font-bold text-lg">Send answer back</h3>
+                            </div>
+                            <p class="text-[#444746] text-sm ml-11">Copy this answer and send it to the host to complete the handshake.</p>
+                            <div class="ml-11 space-y-3">
+                                <div class="relative">
+                                    <textarea id="generatedAnswer" readonly rows="4" class="w-full p-4 pr-12 bg-white border-2 border-[#F0F4F9] rounded-2xl text-[#1F1F1F] text-xs font-mono resize-none focus:outline-none focus:border-[#0B57D0] transition-colors custom-scrollbar"></textarea>
+                                    <button id="btnCopyAnswer" class="absolute top-3 right-3 p-2 rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Copy answer" title="Copy">
+                                        <svg class="w-4 h-4 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </article>
+                    </div>
+
+                    <!-- Info Cards -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="bg-white border border-[#F0F4F9] rounded-3xl p-5 text-center">
+                            <div class="w-10 h-10 bg-[#0B57D0]/10 rounded-full-custom flex items-center justify-center mx-auto mb-3">
+                                <svg class="w-5 h-5 text-[#0B57D0]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                            </div>
+                            <h4 class="text-[#1F1F1F] font-medium text-sm mb-1">End-to-End Direct</h4>
+                            <p class="text-[#444746] text-xs">Messages travel directly between browsers.</p>
+                        </div>
+                        <div class="bg-white border border-[#F0F4F9] rounded-3xl p-5 text-center">
+                            <div class="w-10 h-10 bg-[#0B57D0]/10 rounded-full-custom flex items-center justify-center mx-auto mb-3">
+                                <svg class="w-5 h-5 text-[#0B57D0]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                            </div>
+                            <h4 class="text-[#1F1F1F] font-medium text-sm mb-1">No Central Server</h4>
+                            <p class="text-[#444746] text-xs">After setup, no server handles your data.</p>
+                        </div>
+                        <div class="bg-white border border-[#F0F4F9] rounded-3xl p-5 text-center">
+                            <div class="w-10 h-10 bg-[#0B57D0]/10 rounded-full-custom flex items-center justify-center mx-auto mb-3">
+                                <svg class="w-5 h-5 text-[#0B57D0]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                            </div>
+                            <h4 class="text-[#1F1F1F] font-medium text-sm mb-1">Low Latency</h4>
+                            <p class="text-[#444746] text-xs">Direct path means faster delivery.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Chat Interface -->
+            <section id="chatPanel" class="hidden w-full h-full flex-col" aria-label="Chat messages">
+                <!-- Connection Stats -->
+                <div id="statsPanel" class="hidden flex-none bg-[#F0F4F9] border-b border-[#F0F4F9] px-6 py-2">
+                    <div class="flex items-center justify-between max-w-3xl mx-auto text-xs text-[#444746]">
+                        <div class="flex items-center gap-4">
+                            <span>RTT: <b id="statRtt" class="text-[#1F1F1F]">--</b></span>
+                            <span>Sent: <b id="statSent" class="text-[#1F1F1F]">0 B</b></span>
+                            <span>Received: <b id="statRecv" class="text-[#1F1F1F]">0 B</b></span>
+                        </div>
+                        <span id="statIce" class="font-medium text-[#0B57D0]">new</span>
+                    </div>
+                </div>
+
+                <!-- Messages -->
+                <div id="messagesContainer" class="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-1 relative" role="log" aria-live="polite" aria-atomic="false">
+                    <!-- Empty state -->
+                    <div id="emptyState" class="h-full flex flex-col items-center justify-center text-center space-y-3">
+                        <div class="w-16 h-16 bg-[#F0F4F9] rounded-full-custom flex items-center justify-center">
+                            <svg class="w-8 h-8 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                        </div>
+                        <p class="text-[#444746] text-sm">No messages yet. Say hello!</p>
+                    </div>
+                </div>
+
+                <!-- Jump to bottom -->
+                <button id="btnJumpBottom" class="hidden absolute bottom-28 right-6 w-10 h-10 bg-white text-[#0B57D0] rounded-full-custom shadow-lg border border-[#F0F4F9] items-center justify-center hover:bg-[#F0F4F9] transition-all z-40" aria-label="Jump to latest messages">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
+                </button>
+
+                <!-- Typing Indicator -->
+                <div id="typingIndicator" class="hidden px-6 pb-2">
+                    <div class="flex items-center gap-2 text-[#444746] text-xs">
+                        <span class="w-1.5 h-1.5 bg-[#444746] rounded-full animate-bounce"></span>
+                        <span class="w-1.5 h-1.5 bg-[#444746] rounded-full animate-bounce" style="animation-delay:0.1s"></span>
+                        <span class="w-1.5 h-1.5 bg-[#444746] rounded-full animate-bounce" style="animation-delay:0.2s"></span>
+                        <span class="ml-1">Peer is typing...</span>
+                    </div>
+                </div>
+
+                <!-- Reply Bar -->
+                <div id="replyBar" class="hidden flex-none px-6 py-2 bg-[#F0F4F9]/50 border-t border-[#F0F4F9]">
+                    <div class="flex items-center justify-between max-w-3xl mx-auto">
+                        <div class="flex items-center gap-2 overflow-hidden">
+                            <div class="w-1 h-8 bg-[#0B57D0] rounded-full-custom"></div>
+                            <p id="replyText" class="text-sm text-[#444746] truncate"></p>
+                        </div>
+                        <button id="btnCancelReply" class="p-1 rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Cancel reply">
+                            <svg class="w-4 h-4 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Edit Bar -->
+                <div id="editBar" class="hidden flex-none px-6 py-2 bg-[#0B57D0]/5 border-t border-[#0B57D0]/10">
+                    <div class="flex items-center justify-between max-w-3xl mx-auto">
+                        <span class="text-sm text-[#0B57D0] font-medium">Editing message</span>
+                        <button id="btnCancelEdit" class="p-1 rounded-full-custom hover:bg-[#0B57D0]/10 transition-colors" aria-label="Cancel editing">
+                            <svg class="w-4 h-4 text-[#0B57D0]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Recording Overlay -->
+                <div id="recordingOverlay" class="hidden absolute inset-0 z-50 bg-white/90 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
+                    <div class="w-16 h-16 bg-red-500 rounded-full-custom flex items-center justify-center recording-pulse">
+                        <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/></svg>
+                    </div>
+                    <p class="text-[#1F1F1F] font-medium">Recording voice message...</p>
+                    <p id="recordingTimer" class="text-[#444746] font-mono text-sm">00:00</p>
+                    <button id="btnStopRecord" class="px-6 py-2 bg-[#1F1F1F] text-white rounded-full-custom font-medium hover:bg-black transition-colors">Stop</button>
+                </div>
+
+                <!-- Toolbar -->
+                <div class="flex-none px-6 pb-1 pt-2 flex items-center gap-2">
+                    <button id="btnClear" class="px-3 py-1.5 text-xs text-[#444746] hover:bg-[#F0F4F9] rounded-full-custom transition-colors">Clear</button>
+                    <button id="btnExport" class="px-3 py-1.5 text-xs text-[#444746] hover:bg-[#F0F4F9] rounded-full-custom transition-colors">Export</button>
+                    <button id="btnShortcuts" class="px-3 py-1.5 text-xs text-[#444746] hover:bg-[#F0F4F9] rounded-full-custom transition-colors">Shortcuts</button>
+                    <div class="flex-1"></div>
+                    <span id="msgCount" class="text-xs text-[#444746]">0 messages</span>
+                </div>
+
+                <!-- Input Area -->
+                <div class="flex-none p-6 pt-2">
+                    <div id="dropZone" class="bg-[#F0F4F9] rounded-full-custom p-2 flex items-end gap-2 transition-colors">
+                        <input type="file" id="fileInput" class="hidden" aria-label="Attach file">
+                        <button id="btnAttach" class="w-11 h-11 flex items-center justify-center rounded-full-custom hover:bg-white/60 transition-colors flex-shrink-0" aria-label="Attach file" title="Send file">
+                            <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
+                        </button>
+
+                        <button id="btnVoice" class="w-11 h-11 flex items-center justify-center rounded-full-custom hover:bg-white/60 transition-colors flex-shrink-0" aria-label="Record voice" title="Voice message">
+                            <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/></svg>
+                        </button>
+
+                        <textarea
+                            id="messageInput"
+                            placeholder="Type a message..."
+                            class="flex-1 bg-transparent px-2 py-3 text-[#1F1F1F] placeholder-[#444746]/50 resize-none focus:outline-none max-h-32 custom-scrollbar"
+                            rows="1"
+                            aria-label="Message input"
+                        ></textarea>
+
+                        <button id="btnSend" class="w-11 h-11 bg-[#0B57D0] text-white rounded-full-custom flex items-center justify-center hover:bg-[#094bb5] active:scale-95 transition-all shadow-sm flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Send message">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+                        </button>
+                    </div>
+                    <p class="text-center text-[#444746]/60 text-xs mt-2">Drop files or paste images • Shift+Enter for new line • Ctrl+K to search</p>
+                </div>
+            </section>
+        </main>
+
+        <!-- Toast -->
+        <div id="toast" class="toast px-6 py-3 bg-[#1F1F1F] text-white rounded-full-custom text-sm font-medium shadow-lg" role="status" aria-live="polite"></div>
+
+        <!-- Settings Modal -->
+        <div id="settingsModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/20 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+            <div class="bg-white rounded-3xl p-6 w-full max-w-sm mx-4 shadow-xl space-y-5">
+                <div class="flex items-center justify-between">
+                    <h3 id="settingsTitle" class="text-[#1F1F1F] font-bold text-lg">Settings</h3>
+                    <button id="btnCloseSettings" class="w-8 h-8 flex items-center justify-center rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Close settings">
+                        <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+
+                <div class="space-y-5">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-[#1F1F1F] font-medium text-sm">Sound notifications</p>
+                            <p class="text-[#444746] text-xs">Play a sound on new messages</p>
+                        </div>
+                        <button id="toggleSound" class="w-12 h-7 bg-[#F0F4F9] rounded-full-custom relative transition-colors" aria-pressed="false" role="switch" aria-label="Toggle sound">
+                            <span class="toggle-knob absolute left-1 top-1 w-5 h-5 bg-white rounded-full shadow-sm transition-transform"></span>
+                        </button>
+                    </div>
+
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-[#1F1F1F] font-medium text-sm">Desktop notifications</p>
+                            <p class="text-[#444746] text-xs">Notify when tab is hidden</p>
+                        </div>
+                        <button id="toggleNotifs" class="w-12 h-7 bg-[#F0F4F9] rounded-full-custom relative transition-colors" aria-pressed="false" role="switch" aria-label="Toggle notifications">
+                            <span class="toggle-knob absolute left-1 top-1 w-5 h-5 bg-white rounded-full shadow-sm transition-transform"></span>
+                        </button>
+                    </div>
+
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-[#1F1F1F] font-medium text-sm">Show timestamps</p>
+                            <p class="text-[#444746] text-xs">Display time under each message</p>
+                        </div>
+                        <button id="toggleTimestamps" class="w-12 h-7 bg-[#0B57D0] rounded-full-custom relative transition-colors" aria-pressed="true" role="switch" aria-label="Toggle timestamps">
+                            <span class="toggle-knob absolute left-1 top-1 w-5 h-5 bg-white rounded-full shadow-sm translate-x-5 transition-transform"></span>
+                        </button>
+                    </div>
+
+                    <div class="pt-4 border-t border-[#F0F4F9] space-y-2">
+                        <button id="btnDisconnect" class="w-full py-3 text-red-600 font-medium rounded-full-custom hover:bg-red-50 transition-colors">Disconnect</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Shortcuts Modal -->
+        <div id="shortcutsModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/20 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+            <div class="bg-white rounded-3xl p-6 w-full max-w-sm mx-4 shadow-xl space-y-4">
+                <div class="flex items-center justify-between">
+                    <h3 id="shortcutsTitle" class="text-[#1F1F1F] font-bold text-lg">Keyboard Shortcuts</h3>
+                    <button id="btnCloseShortcuts" class="w-8 h-8 flex items-center justify-center rounded-full-custom hover:bg-[#F0F4F9] transition-colors" aria-label="Close shortcuts">
+                        <svg class="w-5 h-5 text-[#444746]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+                <div class="space-y-3 text-sm">
+                    <div class="flex justify-between py-2 border-b border-[#F0F4F9]"><span class="text-[#444746]">Send message</span><kbd class="px-2 py-0.5 bg-[#F0F4F9] rounded text-xs font-mono text-[#1F1F1F]">Enter</kbd></div>
+                    <div class="flex justify-between py-2 border-b border-[#F0F4F9]"><span class="text-[#444746]">New line</span><kbd class="px-2 py-0.5 bg-[#F0F4F9] rounded text-xs font-mono text-[#1F1F1F]">Shift+Enter</kbd></div>
+                    <div class="flex justify-between py-2 border-b border-[#F0F4F9]"><span class="text-[#444746]">Search</span><kbd class="px-2 py-0.5 bg-[#F0F4F9] rounded text-xs font-mono text-[#1F1F1F]">Ctrl+K</kbd></div>
+                    <div class="flex justify-between py-2 border-b border-[#F0F4F9]"><span class="text-[#444746]">Close modals</span><kbd class="px-2 py-0.5 bg-[#F0F4F9] rounded text-xs font-mono text-[#1F1F1F]">Esc</kbd></div>
+                    <div class="flex justify-between py-2"><span class="text-[#444746]">Focus input</span><kbd class="px-2 py-0.5 bg-[#F0F4F9] rounded text-xs font-mono text-[#1F1F1F]">/</kbd></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Aria Live -->
+        <div id="ariaLive" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
